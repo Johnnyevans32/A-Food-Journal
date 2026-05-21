@@ -1,5 +1,6 @@
+import 'react-native-gesture-handler';
 import React, { useEffect, useState } from 'react';
-import { View, Text,  Button, ActivityIndicator } from 'react-native';
+import { View, Text, Button, ActivityIndicator, StyleSheet } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import AuthScreen from './components/auth/authScreen';
@@ -9,57 +10,74 @@ import { initDatabase } from './components/database/database';
 const Stack = createStackNavigator();
 
 const App = () => {
-  const [dbInitialized, setDbInitialized] = useState(false);
+  const [dbReady, setDbReady] = useState(false);
   const [error, setError] = useState(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
-    const initializeApp = async () => {
+    let cancelled = false;
+    (async () => {
       try {
-        // First try to initialize database
         await initDatabase();
-        setDbInitialized(true);
+        if (!cancelled) setDbReady(true);
       } catch (err) {
         console.error('Initialization error:', err);
-        setError(err);
+        if (!cancelled) setError(err);
       }
+    })();
+    return () => {
+      cancelled = true;
     };
-
-    initializeApp();
-  }, []);
+  }, [retryKey]);
 
   if (error) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-        <Text>Database initialization failed</Text>
-        <Text>{error.message}</Text>
-        <Button 
-          title="Retry" 
+      <View style={styles.center}>
+        <Text style={styles.errTitle}>Database initialization failed</Text>
+        <Text style={styles.errMsg}>{error.message}</Text>
+        <Button
+          title="Retry"
           onPress={() => {
             setError(null);
-            setDbInitialized(false);
-          }} 
+            setDbReady(false);
+            setRetryKey((k) => k + 1);
+          }}
         />
       </View>
     );
   }
 
-  if (!dbInitialized) {
+  if (!dbReady) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-        <ActivityIndicator size="large" />
-        <Text>Initializing database...</Text>
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color="#4285f4" />
+        <Text style={{ marginTop: 10 }}>Initializing database...</Text>
       </View>
     );
   }
 
   return (
     <NavigationContainer>
-      <Stack.Navigator>
-        <Stack.Screen name="Auth" component={AuthScreen} />
-        <Stack.Screen name="Home" component={HomeScreen} />
+      <Stack.Navigator initialRouteName="Auth">
+        <Stack.Screen
+          name="Auth"
+          component={AuthScreen}
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="Home"
+          component={HomeScreen}
+          options={{ headerBackVisible: false, gestureEnabled: false }}
+        />
       </Stack.Navigator>
     </NavigationContainer>
   );
 };
+
+const styles = StyleSheet.create({
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
+  errTitle: { fontSize: 18, fontWeight: '700', color: '#ea4335', marginBottom: 8 },
+  errMsg: { textAlign: 'center', marginBottom: 16, color: '#555' },
+});
 
 export default App;

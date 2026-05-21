@@ -2,16 +2,19 @@ import React, { useState } from 'react';
 import {
   View,
   TextInput,
-  Button,
   Text,
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
-  Platform
+  Platform,
 } from 'react-native';
-import { executeSql } from '../database/database';
+import * as Crypto from 'expo-crypto';
+import { getFirst, run } from '../database/database';
+
+const hashPassword = (password) =>
+  Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, password);
 
 const AuthScreen = ({ navigation }) => {
   const [email, setEmail] = useState('');
@@ -19,7 +22,7 @@ const AuthScreen = ({ navigation }) => {
   const [isLogin, setIsLogin] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
 
-  const validateInputs = () => {
+  const validate = () => {
     if (!email.trim() || !password.trim()) {
       Alert.alert('Validation Error', 'Please fill in all fields');
       return false;
@@ -28,7 +31,7 @@ const AuthScreen = ({ navigation }) => {
       Alert.alert('Validation Error', 'Please enter a valid email address');
       return false;
     }
-    if (password.length < 6) {
+    if (!isLogin && password.length < 6) {
       Alert.alert('Validation Error', 'Password must be at least 6 characters');
       return false;
     }
@@ -36,44 +39,48 @@ const AuthScreen = ({ navigation }) => {
   };
 
   const handleAuth = async () => {
-    if (!validateInputs()) return;
-    
+    if (!validate()) return;
+    const normalizedEmail = email.trim().toLowerCase();
+
     setIsLoading(true);
     try {
+      const passwordHash = await hashPassword(password);
+
       if (isLogin) {
-        // Login logic
-        const result = await executeSql(
+        const row = await getFirst(
           'SELECT id FROM users WHERE email = ? AND password = ?',
-          [email, password]
+          [normalizedEmail, passwordHash]
         );
-        
-        if (result.rows.length > 0) {
-          navigation.navigate('Home', { userId: result.rows.item(0).id });
+        if (row) {
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'Home', params: { userId: row.id, email: normalizedEmail } }],
+          });
         } else {
           Alert.alert('Authentication Failed', 'Invalid email or password');
         }
       } else {
-        // Registration logic
-        // First check if email exists
-        const checkResult = await executeSql(
+        const existing = await getFirst(
           'SELECT id FROM users WHERE email = ?',
-          [email]
+          [normalizedEmail]
         );
-        
-        if (checkResult.rows.length > 0) {
-          Alert.alert('Registration Failed', 'Email already exists');
+        if (existing) {
+          Alert.alert('Registration Failed', 'Email already registered');
           return;
         }
-        
-        const insertResult = await executeSql(
+        const result = await run(
           'INSERT INTO users (email, password) VALUES (?, ?)',
-          [email, password]
+          [normalizedEmail, passwordHash]
         );
-        
-        navigation.navigate('Home', { userId: insertResult.insertId });
+        navigation.reset({
+          index: 0,
+          routes: [
+            { name: 'Home', params: { userId: result.lastInsertRowId, email: normalizedEmail } },
+          ],
+        });
       }
     } catch (error) {
-      console.error('Database error:', error);
+      console.error('Auth error:', error);
       Alert.alert('Error', 'An unexpected error occurred. Please try again.');
     } finally {
       setIsLoading(false);
@@ -86,8 +93,9 @@ const AuthScreen = ({ navigation }) => {
       style={styles.container}
     >
       <View style={styles.innerContainer}>
-        <Text style={styles.title}>{isLogin ? 'Login' : 'Create Account'}</Text>
-        
+        <Text style={styles.brand}>Food Journal</Text>
+        <Text style={styles.title}>{isLogin ? 'Welcome back' : 'Create your account'}</Text>
+
         <TextInput
           placeholder="Email"
           value={email}
@@ -96,8 +104,9 @@ const AuthScreen = ({ navigation }) => {
           keyboardType="email-address"
           autoCapitalize="none"
           autoCorrect={false}
+          editable={!isLoading}
         />
-        
+
         <TextInput
           placeholder="Password"
           value={password}
@@ -105,10 +114,11 @@ const AuthScreen = ({ navigation }) => {
           style={styles.input}
           secureTextEntry
           autoCapitalize="none"
+          editable={!isLoading}
         />
-        
+
         {isLoading ? (
-          <ActivityIndicator size="large" color="#0000ff" />
+          <ActivityIndicator size="large" color="#4285f4" style={{ marginTop: 20 }} />
         ) : (
           <TouchableOpacity
             style={styles.authButton}
@@ -120,14 +130,15 @@ const AuthScreen = ({ navigation }) => {
             </Text>
           </TouchableOpacity>
         )}
-        
+
         <TouchableOpacity
           style={styles.switchButton}
           onPress={() => setIsLogin(!isLogin)}
+          disabled={isLoading}
         >
           <Text style={styles.switchButtonText}>
-            {isLogin 
-              ? 'Need an account? Register' 
+            {isLogin
+              ? 'Need an account? Register'
               : 'Already have an account? Login'}
           </Text>
         </TouchableOpacity>
@@ -137,21 +148,20 @@ const AuthScreen = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  innerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 20,
+  container: { flex: 1, backgroundColor: '#f5f5f5' },
+  innerContainer: { flex: 1, justifyContent: 'center', padding: 24 },
+  brand: {
+    fontSize: 34,
+    fontWeight: '800',
+    color: '#34a853',
+    textAlign: 'center',
+    marginBottom: 8,
   },
   title: {
-    fontSize: 24,
-    fontWeight: 'bold',
+    fontSize: 18,
     marginBottom: 30,
     textAlign: 'center',
-    color: '#333',
+    color: '#555',
   },
   input: {
     height: 50,
@@ -170,19 +180,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 10,
   },
-  authButtonText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 16,
-  },
-  switchButton: {
-    marginTop: 20,
-    alignItems: 'center',
-  },
-  switchButtonText: {
-    color: '#4285f4',
-    fontSize: 14,
-  },
+  authButtonText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
+  switchButton: { marginTop: 20, alignItems: 'center' },
+  switchButtonText: { color: '#4285f4', fontSize: 14 },
 });
 
 export default AuthScreen;

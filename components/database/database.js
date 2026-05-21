@@ -1,65 +1,57 @@
 import * as SQLite from 'expo-sqlite';
 
-// Database instance with initialization flag
 let db;
-let isInitialized = false;
+let initPromise;
 
-// Initialize the database
 const initDatabase = async () => {
-  try {
-    if (isInitialized) return db;
-    
-    // Open database connection
-    db = await SQLite.openDatabaseAsync('FoodJournal.db');
-    
-    // Create tables
-    await db.execAsync('PRAGMA journal_mode = WAL');
-    
-    await db.withTransactionAsync(async (tx) => {
-      await tx.execAsync(
-        `CREATE TABLE IF NOT EXISTS users (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, 
-          email TEXT UNIQUE, 
-          password TEXT
-        );`
+  if (db) return db;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    const database = await SQLite.openDatabaseAsync('FoodJournal.db');
+    await database.execAsync('PRAGMA journal_mode = WAL;');
+    await database.execAsync(`
+      CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT UNIQUE NOT NULL,
+        password TEXT NOT NULL
       );
-      
-      await tx.execAsync(
-        `CREATE TABLE IF NOT EXISTS journals (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, 
-          userId INTEGER, 
-          image TEXT, 
-          description TEXT, 
-          date TEXT, 
-          category TEXT, 
-          FOREIGN KEY(userId) REFERENCES users(id)
-        );`
+      CREATE TABLE IF NOT EXISTS journals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        userId INTEGER NOT NULL,
+        image TEXT NOT NULL,
+        description TEXT NOT NULL,
+        date TEXT NOT NULL,
+        category TEXT NOT NULL,
+        FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE
       );
-    });
-    
-    isInitialized = true;
-    console.log('Database initialized successfully');
+    `);
+    db = database;
+    console.log('Database initialized');
     return db;
-  } catch (error) {
-    console.error('Database initialization error:', error);
-    throw error;
-  }
+  })();
+
+  return initPromise;
 };
 
-// Execute SQL queries with automatic initialization
-const executeSql = async (query, params = []) => {
-  try {
-    if (!isInitialized) {
-      await initDatabase();
-    }
-    
-    return await db.withTransactionAsync(async (tx) => {
-      return await tx.execAsync(query, params);
-    });
-  } catch (error) {
-    console.error('SQL execution error:', error);
-    throw error;
-  }
+const getDb = async () => {
+  if (!db) await initDatabase();
+  return db;
 };
 
-export { initDatabase, executeSql };
+const getAll = async (sql, params = []) => {
+  const database = await getDb();
+  return database.getAllAsync(sql, params);
+};
+
+const getFirst = async (sql, params = []) => {
+  const database = await getDb();
+  return database.getFirstAsync(sql, params);
+};
+
+const run = async (sql, params = []) => {
+  const database = await getDb();
+  return database.runAsync(sql, params);
+};
+
+export { initDatabase, getAll, getFirst, run };
